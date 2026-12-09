@@ -2,7 +2,7 @@
 import type { InitData } from '../shared/api';
 import type { Ctx } from './auth';
 import { nfcEnabled, pollScan } from './nfc';
-import { charge, getCatalog, getRecent, lookupTag, undo } from './pos';
+import { assignTag, charge, getCatalog, getRecent, lookupTag, undo, unlinkTag } from './pos';
 import type { Handlers } from './router';
 
 export const extraHandlers: Handlers = {
@@ -12,6 +12,8 @@ export const extraHandlers: Handlers = {
   'pos.lookup': (_ctx, p) => lookupTag(p?.tagId),
   'pos.recent': ctx => getRecent(ctx.role),
   'pos.catalog': () => getCatalog(),
+  'pos.assignTag': (ctx, p) => assignTag(ctx, p),
+  'pos.unlinkTag': (ctx, p) => unlinkTag(ctx, p?.tagId),
 };
 
 /** The POS tab (D32) appears once NFC is configured. */

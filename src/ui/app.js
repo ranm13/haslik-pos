@@ -576,18 +576,20 @@
     $('psWait').classList.toggle('hidden', !o.wait);
     $('psPick').classList.toggle('hidden', !o.pick);
     $('psOk').classList.toggle('hidden', !o.ok); $('psOk').textContent = o.ok || ''; $('psOk').disabled = !!o.okDisabled;
+    $('psAlt').classList.toggle('hidden', !o.alt); $('psAlt').textContent = o.alt || ''; $('psAlt').classList.remove('sure'); $('psAlt').disabled = false;
     $('psCancel').textContent = o.cancel || 'ביטול'; $('psCancel').disabled = !!o.busy;
-    P.onOk = o.onOk || null;
+    P.onOk = o.onOk || null; P.onAlt = o.onAlt || null;
     $('posSheet').classList.remove('hidden');
   }
   function closeSheetPos(){ clearTimeout(P.waitT); clearTimeout(P.closeT); P.kind = ''; $('posSheet').classList.add('hidden'); }
   $('psCancel').onclick = function(){ if (!P.busy) closeSheetPos(); };
   $('psOk').onclick = function(){ if (P.onOk && !P.busy) P.onOk(); };
+  $('psAlt').onclick = function(){ var b = this; if (P.onAlt && !P.busy) twoTap(b, P.onAlt); };
 
   function startWait(kind){
     P.kind = kind; P.tagId = ''; P.sel = null; P.topUps = 0; P.req = uid();
     P.waitUntil = Date.now() + 120000;
-    sheetMode({ title:'קרב/י תג לטלפון', sub: kind==='charge' ? 'לחיוב '+money(cartTotal()) : 'בדיקת יתרה', wait:true });
+    sheetMode({ title:'קרב/י תג לטלפון', sub: kind==='charge' ? 'לחיוב '+money(cartTotal()) : kind==='tag' ? 'ניהול תג' : 'בדיקת יתרה', wait:true });
     pollWait();
   }
   function pollWait(){
@@ -598,7 +600,7 @@
     api('nfc.poll', { after: S.nfcSeq }, null, 15000).then(function(r){
       var first = S.nfcSeq < 0; S.nfcSeq = r.seq;
       if (P.kind !== kind) return;
-      if (!first && r.scan){ P.tagId = r.scan.tagId; return kind==='charge' ? doCharge() : doLookup(); }
+      if (!first && r.scan){ P.tagId = r.scan.tagId; return kind==='charge' ? doCharge() : kind==='tag' ? doTag() : doLookup(); }
     }).catch(function(e){ if (e.code==='NOT_CONFIGURED'){ toast(errMsg(e),'bad'); closeSheetPos(); } })
       .then(function(){ if (P.kind===kind && !P.tagId) P.waitT = setTimeout(pollWait, 1200); });
   }
@@ -646,9 +648,40 @@
         return '<li class="member'+(P.sel && P.sel.id===m.id ? ' on' : '')+'" data-id="'+esc(m.id)+'"><span class="nm">'+esc(m.first)+' '+esc(m.last)+'</span></li>';
       }).join('');
     $('psOk').disabled = !P.sel;
-    $('psOk').textContent = P.sel ? 'שיוך ל'+P.sel.first+' '+P.sel.last+' וחיוב' : 'בחר שם מהרשימה';
+    $('psOk').textContent = !P.sel ? 'בחר שם מהרשימה' : P.kind==='tag' ? 'שיוך התג ל'+P.sel.first+' '+P.sel.last : 'שיוך ל'+P.sel.first+' '+P.sel.last+' וחיוב';
   }
   $('psQ').oninput = renderPick;
+
+  /* tag management: show the tag's owner, give it to someone else, or unlink it. Balances stay with members. */
+  $('posTags').onclick = function(){ startWait('tag'); };
+  function doTag(){
+    sheetMode({ title:'רגע…', wait:true });
+    api('pos.lookup', { tagId:P.tagId }).then(function(r){
+      sheetMode({ title: r.known ? 'התג של '+r.name : 'תג לא משויך',
+        sub: r.known ? 'יתרה '+money(r.balanceAgorot)+' – נשארת אצל '+r.name+'. למי להעביר את התג?' : 'למי לשייך את התג? (בלי טעינה)',
+        pick:true, ok:'בחר שם מהרשימה', okDisabled:true, onOk: doAssign,
+        alt: r.known ? 'ניתוק התג' : '', onAlt: doUnlink });
+      P.sel = null; $('psQ').value = ''; renderPick(); setTimeout(function(){ $('psQ').focus(); }, 60);
+    }).catch(function(e){ sheetMode({ title:'שגיאה', sub:errMsg(e), cancel:'סגירה' }); });
+  }
+  function tagDone(title, sub){
+    P.busy = false; P.kind = '';
+    sheetMode({ title:title, sub:sub || '', cancel:'סגירה' });
+    P.closeT = setTimeout(closeSheetPos, 4000);
+  }
+  function doAssign(){
+    if (!P.sel) return;
+    P.busy = true; sheetMode({ title:'שומר…', wait:true, busy:true });
+    api('pos.assignTag', { tagId:P.tagId, memberId:P.sel.id }, P.req)
+      .then(function(r){ tagDone('✓ התג שויך ל'+r.name, 'תג קודם שלו/ה (אם היה) הפסיק לעבוד'); })
+      .catch(function(e){ P.busy = false; sheetMode({ title:'לא נשמר', sub:errMsg(e), ok:'לנסות שוב', onOk: doAssign }); });
+  }
+  function doUnlink(){
+    P.busy = true; sheetMode({ title:'מנתק…', wait:true, busy:true });
+    api('pos.unlinkTag', { tagId:P.tagId }, P.req)
+      .then(function(){ tagDone('התג נותק', 'היתרה נשארת אצל החבר/ה'); })
+      .catch(function(e){ P.busy = false; sheetMode({ title:'לא בוצע', sub:errMsg(e), cancel:'סגירה' }); });
+  }
   $('psResults').onclick = function(e){
     var li = e.target.closest('.member'); if (!li) return;
     P.sel = S.data.members.find(function(x){ return x.id===li.dataset.id; }) || null; renderPick();

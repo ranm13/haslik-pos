@@ -29,6 +29,7 @@ const PRODUCT_HEADERS = ['קטגוריה', 'פריט', 'מחיר', 'פעיל', '
 const TAG_HEADERS = ['מזהה תג', 'מפתח חבר', 'שם משפחה', 'שם פרטי', 'סטטוס', 'שויך', 'שויך ע"י', 'הוחלף'];
 const G = { ID: 0, KEY: 1, LAST: 2, FIRST: 3, STATUS: 4, LINKED: 5, BY: 6, REPLACED: 7 } as const;
 const TAG_REPLACED = 'הוחלף';
+const TAG_UNLINKED = 'נותק';
 const WALLET_HEADERS = ['מזהה', 'מזהה פעולה', 'זמן', 'חודש', 'תאריך משמרת', 'מפתח חבר', 'שם', 'סוג', 'סכום',
   'פירוט', 'מזהה תג', 'נרשם ע"י', 'סטטוס', 'בוטל בזמן', 'בוטל ע"י'];
 const W = { ID: 0, ACTION: 1, TS: 2, PERIOD: 3, SHIFT: 4, KEY: 5, NAME: 6, TYPE: 7, AMOUNT: 8, DESC: 9, TAG: 10,
@@ -83,7 +84,7 @@ interface TagRow { row: number; tagId: string; key: string; last: string; first:
 function tagRows(): TagRow[] {
   return dataRows(tagsSheet(), TAG_HEADERS.length).map((r, i) => ({
     row: i + 2, tagId: fromText(r[G.ID]).toLowerCase(), key: fromText(r[G.KEY]),
-    last: fromText(r[G.LAST]), first: fromText(r[G.FIRST]), active: fromText(r[G.STATUS]) !== TAG_REPLACED,
+    last: fromText(r[G.LAST]), first: fromText(r[G.FIRST]), active: fromText(r[G.STATUS]) === ACTIVE,
   }));
 }
 
@@ -104,6 +105,51 @@ function balanceOf(key: string, rows: WalletRow[]): number {
   let b = 0;
   for (const { values } of rows) if (fromText(values[W.KEY]) === key && isActive(values)) b += toAgorot(values[W.AMOUNT] as number);
   return b;
+}
+
+/* ---------- tags ---------- */
+
+function retireTag(row: number, status: string, now: Date): void {
+  const t = tagsSheet();
+  t.getRange(row, G.STATUS + 1).setValue(status);
+  t.getRange(row, G.REPLACED + 1).setValue(now);
+}
+
+/** One active tag per member and one member per tag: older rows for either are retired. Call inside the lock. */
+function linkTagRow(ctx: Ctx, tags: TagRow[], tagId: string, key: string, last: string, first: string, now: Date): void {
+  tags.filter(x => x.active && (x.key === key || x.tagId === tagId)).forEach(x => retireTag(x.row, TAG_REPLACED, now));
+  tagsSheet().appendRow([asText(tagId), asText(key), asText(last), asText(first), ACTIVE, now, asText(ctx.who), '']);
+}
+
+/** Tag management: give a tag to another member (or a first owner) without a top-up. Balances stay with members. */
+export function assignTag(ctx: Ctx, p: { tagId?: string; memberId?: string } | undefined): { name: string } {
+  const tagId = String(p?.tagId || '').toLowerCase();
+  if (!TAG_RE.test(tagId)) throw new AppError('VALIDATION', 'מזהה תג לא תקין');
+  const key = String(p?.memberId || '');
+  const m = onList(key);
+  if (!m) throw new AppError('NOT_FOUND', 'החבר לא נמצא ברשימה – רענן את הרשימה');
+  const name = (m.first + ' ' + m.last).trim();
+  return withLock(() => {
+    const tags = tagRows();
+    const current = tags.find(t => t.tagId === tagId && t.active);
+    if (current && current.key === key) return { name }; // already theirs (or a retry)
+    linkTagRow(ctx, tags, tagId, key, m.last, m.first, new Date());
+    audit('pos.assignTag', ctx, ctx.clientTxId, { tagId, key, from: current ? current.key : '' });
+    return { name };
+  });
+}
+
+/** The tag stops working; the member keeps the balance and can get another tag. */
+export function unlinkTag(ctx: Ctx, tagIdRaw: unknown): { ok: true } {
+  const tagId = String(tagIdRaw || '').toLowerCase();
+  if (!TAG_RE.test(tagId)) throw new AppError('VALIDATION', 'מזהה תג לא תקין');
+  withLock(() => {
+    const current = tagRows().find(t => t.tagId === tagId && t.active);
+    if (!current) return;
+    retireTag(current.row, TAG_UNLINKED, new Date());
+    audit('pos.unlinkTag', ctx, ctx.clientTxId, { tagId, key: current.key });
+  });
+  return { ok: true };
 }
 
 /* ---------- actions ---------- */
@@ -160,14 +206,7 @@ export function charge(ctx: Ctx, p: PosChargeInput | undefined): PosChargeResult
     const now = new Date();
     const period = requireOpenPeriod().key;
     const shift = shiftDate(fmt, now, SHIFT_OFFSET_HOURS);
-    if (newTag) { // the member's older tag stops working; the balance stays with the member
-      const t = tagsSheet();
-      tags.filter(x => x.key === key && x.active).forEach(x => {
-        t.getRange(x.row, G.STATUS + 1).setValue(TAG_REPLACED);
-        t.getRange(x.row, G.REPLACED + 1).setValue(now);
-      });
-      t.appendRow([asText(tagId), asText(key), asText(last), asText(first), ACTIVE, now, asText(ctx.who), '']);
-    }
+    if (newTag) linkTagRow(ctx, tags, tagId, key, last, first, now);
     const topUpAgorot = d.topUps * TOPUP_AGOROT;
     const desc = describeLines(cart.lines);
     const base = (id: string) => [asText(id), asText(actionId), now, asText(period), asText(shift), asText(key), asText(name)];

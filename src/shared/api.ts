@@ -167,6 +167,8 @@ export interface ActionMap {
   'pos.lookup': { payload: { tagId: string }; result: PosLookup };
   'pos.recent': { payload: void; result: PosRecent[] };
   'pos.catalog': { payload: void; result: PosItem[] };
+  'pos.assignTag': { payload: { tagId: string; memberId: string }; result: { name: string } };
+  'pos.unlinkTag': { payload: { tagId: string }; result: { ok: true } };
 }
 export type ActionName = keyof ActionMap;
 
