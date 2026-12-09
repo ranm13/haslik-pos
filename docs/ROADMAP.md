@@ -277,6 +277,6 @@ Read docs/ROADMAP.md, CLAUDE.md, docs/PARITY.md and docs/DATA_MODEL.md. We are i
 | 3 | Credits in expenses | 🟡 | Refunds + expense edit done 2026-11-23 (D27), released together with stage 1 |
 | 4 | Product catalog | ⬜ | |
 | 5 | Wallet and POS | ⬜ | |
-| 6 | NFC | ⬜ | |
+| 6 | NFC | 🟡 | Test started 2026-12-09 (D31): phone reads/writes tags, tablet links them – `nfc/README.md` |
 | 7 | Full stock management | 🟡 | Simple inventory done 2026-11-25 (D29): manual amounts, decreases feed חוסרים. Not yet: link to POS sales, receiving goods, stock count |
 | 8 | Hardening | ⬜ | |

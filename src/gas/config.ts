@@ -23,6 +23,7 @@ export const PROP = {
   MEMBERS_TAB_NAME: 'MEMBERS_TAB_NAME',
   MEMBERS_LAST_HEADER: 'MEMBERS_LAST_HEADER',
   MEMBERS_FIRST_HEADER: 'MEMBERS_FIRST_HEADER',
+  NFC_SHEET_ID: 'NFC_SHEET_ID', // NFC test spreadsheet (D31); set by hand in Project Settings
   /* One-time inputs typed by the user in Project Settings; setup() consumes and deletes them. */
   INITIAL_BAR_PIN: 'INITIAL_BAR_PIN',
   INITIAL_ADMIN_PIN: 'INITIAL_ADMIN_PIN',

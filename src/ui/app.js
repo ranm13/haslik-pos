@@ -57,7 +57,7 @@
   var CACHE_KEY = 'hasalik_init';
   function saveCache(d){
     store(CACHE_KEY, JSON.stringify({ role:d.role, pubName:d.pubName, period:d.period, cardTypes:d.cardTypes,
-      shift:d.shift, todos:d.todos, inventory:d.inventory, reportUrl:d.reportUrl }));
+      shift:d.shift, todos:d.todos, inventory:d.inventory, reportUrl:d.reportUrl, nfc:d.nfc }));
   }
   function loadCache(){ try { return JSON.parse(load(CACHE_KEY) || 'null'); } catch(e){ return null; } }
 
@@ -86,6 +86,9 @@
     if (isAdmin && d.expenses) renderExpenses(d.expenses);
     if (isAdmin) $('reportLink').href = d.reportUrl || '#';
     if ($('q').value) renderResults();
+    $('nfcBtn').classList.toggle('hidden', !d.nfc);
+    if (d.nfc && !S.nfcOn && load(NFC_KEY)) nfcSet(true);
+    if (!d.nfc && S.nfcOn) nfcSet(false);
     if (first){ show('vSell'); setTab('sell'); }
   }
 
@@ -143,14 +146,18 @@
   Array.prototype.forEach.call(document.querySelectorAll('.tab'), function(b){ b.onclick=function(){ setTab(b.dataset.view); }; });
 
   /* ---------- search ---------- */
-  function renderResults(){
-    var q = norm($('q').value), out=$('results'), hint=$('searchHint');
-    if (q.length < 2){ out.innerHTML=''; hint.classList.remove('hidden'); hint.textContent='הקלד 2 אותיות לפחות משם פרטי או משפחה'; return; }
+  /** Members matching every typed word; null while fewer than 2 letters are typed. */
+  function matchMembers(raw){
+    var q = norm(raw); if (q.length < 2) return null;
     var tokens = q.split(' ');
-    var hits = S.data.members.filter(function(m){
+    return S.data.members.filter(function(m){
       var full = norm(m.first+' '+m.last);
       return tokens.every(function(t){ return full.indexOf(t)>=0; });
     }).slice(0,40);
+  }
+  function renderResults(){
+    var out=$('results'), hint=$('searchHint'), hits = matchMembers($('q').value);
+    if (!hits){ out.innerHTML=''; hint.classList.remove('hidden'); hint.textContent='הקלד 2 אותיות לפחות משם פרטי או משפחה'; return; }
     if (!hits.length){ out.innerHTML=''; hint.classList.remove('hidden'); hint.textContent='לא נמצא – אפשר לרשום ידנית למטה'; return; }
     hint.classList.add('hidden');
     out.innerHTML = hits.map(function(m){
@@ -489,6 +496,73 @@
   $('invName').onkeydown = function(e){ if(e.key==='Enter') $('invAmount').focus(); };
   $('invAmount').onkeydown = function(e){ if(e.key==='Enter') addItem(); };
   $('invName').oninput = $('invAmount').oninput = function(){ S.invReq=null; };
+
+  /* ---------- NFC test (D31) ---------- */
+  /* The phone (nfc/index.html) reads/writes the tag and logs each scan in the NFC spreadsheet.
+     While "NFC" is on, the tablet asks for the latest scan every ~1.5 s: a known tag shows its holder,
+     a new tag opens a member picker and links the tag (balance 0). */
+  var NFC_KEY = 'hasalik_nfc', nfcTimer = null, nfcCloseT = null;
+  S.nfcOn = false; S.nfcSeq = -1; S.nfcBusy = false; S.nfcSaving = false; S.nfcScan = null; S.nfcSel = null;
+  function nfcSet(on){
+    S.nfcOn = on; store(NFC_KEY, on ? '1' : null); S.nfcSeq = -1;
+    $('nfcBtn').classList.toggle('on', on); $('nfcBtn').textContent = on ? 'NFC פעיל' : 'NFC';
+    clearTimeout(nfcTimer);
+    if (on) nfcPoll();
+  }
+  function nfcPoll(){
+    clearTimeout(nfcTimer);
+    if (!S.nfcOn) return;
+    if (document.visibilityState !== 'visible' || S.nfcBusy || S.nfcSaving){ nfcTimer = setTimeout(nfcPoll, 2000); return; }
+    S.nfcBusy = true;
+    api('nfc.poll', { after: S.nfcSeq }, null, 15000).then(function(r){
+      var first = S.nfcSeq < 0; S.nfcSeq = r.seq;
+      if (!first && r.scan) nfcShow(r.scan);
+    }).catch(function(e){
+      if (e.code === 'NOT_CONFIGURED'){ toast(errMsg(e), 'bad'); nfcSet(false); }
+    }).then(function(){ S.nfcBusy = false; if (S.nfcOn) nfcTimer = setTimeout(nfcPoll, 1500); });
+  }
+  function nfcShow(sc){
+    clearTimeout(nfcCloseT);
+    S.nfcScan = sc; S.nfcSel = null; S.nfcReq = uid();
+    var known = sc.status === 'known';
+    $('nfcTitle').textContent = known ? sc.name : 'תג חדש';
+    $('nfcSub').textContent = known ? 'בעל/ת התג' : 'למי לשייך את התג? (יתרה התחלתית 0)';
+    $('nfcPick').classList.toggle('hidden', known);
+    $('nfcSheet').classList.remove('hidden');
+    if (known) nfcCloseT = setTimeout(nfcClose, 5000);
+    else { $('nfcQ').value = ''; nfcRender(); setTimeout(function(){ $('nfcQ').focus(); }, 60); }
+  }
+  function nfcClose(){ clearTimeout(nfcCloseT); $('nfcSheet').classList.add('hidden'); S.nfcScan = null; S.nfcSel = null; }
+  function nfcRender(){
+    var hits = matchMembers($('nfcQ').value);
+    $('nfcResults').innerHTML = !hits ? '<li class="hint">הקלד 2 אותיות לפחות</li>' : !hits.length ? '<li class="hint">לא נמצא ברשימה</li>' :
+      hits.map(function(m){
+        return '<li class="member'+(S.nfcSel && S.nfcSel.id===m.id ? ' on' : '')+'" data-id="'+esc(m.id)+'"><span class="nm">'+esc(m.first)+' '+esc(m.last)+'</span></li>';
+      }).join('');
+    var b = $('nfcLink');
+    b.disabled = !S.nfcSel || S.nfcSaving;
+    b.textContent = S.nfcSaving ? 'שומר…' : S.nfcSel ? 'שיוך התג ל'+S.nfcSel.first+' '+S.nfcSel.last : 'בחר שם מהרשימה';
+  }
+  $('nfcQ').oninput = nfcRender;
+  $('nfcResults').onclick = function(e){
+    var li = e.target.closest('.member'); if (!li) return;
+    S.nfcSel = S.data.members.find(function(x){ return x.id===li.dataset.id; }) || null;
+    S.nfcReq = uid(); nfcRender();
+  };
+  $('nfcLink').onclick = function(){
+    if (!S.nfcSel || !S.nfcScan || S.nfcSaving) return;
+    S.nfcSaving = true; nfcRender();
+    api('nfc.link', { tagId: S.nfcScan.tagId, memberId: S.nfcSel.id }, S.nfcReq).then(function(r){
+      nfcClose(); toast('✓ התג שויך ל'+r.name);
+    }).catch(function(e){ toast('לא נשמר: '+errMsg(e), 'bad'); })
+      .then(function(){ S.nfcSaving = false; if (S.nfcScan) nfcRender(); });
+  };
+  $('nfcClose').onclick = nfcClose;
+  $('nfcSheet').onclick = function(e){ if (e.target===this) nfcClose(); };
+  $('nfcBtn').onclick = function(){
+    nfcSet(!S.nfcOn);
+    toast(S.nfcOn ? 'מקשיב לסריקות מהטלפון' : 'הקשבה ל-NFC כבויה', S.nfcOn ? 'ok' : 'warn');
+  };
 
   // refresh the shift summary when the app comes back to the foreground
   document.addEventListener('visibilitychange', function(){

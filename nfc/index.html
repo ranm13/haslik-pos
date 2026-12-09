@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>הסליק – קורא NFC</title>
+<style>
+:root{--bg:#f6ecd9;--ink:#2a1d12;--muted:#6f5a46;--ok:#3f6b25;--bad:#a8321e;--warn:#9a5b12;--field:#fff6e6}
+@media (prefers-color-scheme:dark){:root{--bg:#17110c;--ink:#f3e6cf;--muted:#b39d80;--ok:#8db35a;--bad:#e2775f;--warn:#e0a650;--field:#1f1813}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",Arial,sans-serif;
+  display:flex;flex-direction:column;align-items:center;padding:24px 16px;gap:16px;text-align:center}
+h1{margin:0;font-size:22px}
+.hidden{display:none!important}
+#status{flex:1;display:flex;flex-direction:column;justify-content:center;gap:10px;width:100%;max-width:480px}
+#big{font-size:clamp(34px,11vw,64px);font-weight:800;line-height:1.1;word-break:break-word}
+#small{font-size:18px;color:var(--muted)}
+.ok #big{color:var(--ok)}.bad #big{color:var(--bad)}.warn #big{color:var(--warn)}
+button{font:inherit;font-size:20px;font-weight:700;padding:16px;border-radius:14px;border:3px solid var(--ink);background:var(--ink);color:var(--bg);width:100%;max-width:480px;cursor:pointer}
+button.secondary{background:transparent;color:var(--ink);font-size:16px;padding:10px}
+form{display:flex;flex-direction:column;gap:10px;width:100%;max-width:480px;text-align:right}
+label{font-size:15px;color:var(--muted)}
+input{font:inherit;font-size:18px;padding:12px;border-radius:10px;border:2.5px solid var(--ink);background:var(--field);color:var(--ink);width:100%}
+</style>
+</head>
+<body>
+<h1>הסליק · קורא NFC</h1>
+
+<form id="setup" class="hidden">
+  <label for="url">כתובת סקריפט ה-NFC (קישור ‎/exec‎)</label>
+  <input id="url" type="url" dir="ltr" required placeholder="https://script.google.com/macros/s/…/exec">
+  <label for="pin">קוד</label>
+  <input id="pin" type="password" inputmode="numeric" autocomplete="off" required>
+  <button type="submit">שמירה</button>
+</form>
+
+<div id="status" class="hidden"><div id="big"></div><div id="small"></div></div>
+<button id="start" class="hidden">התחלת סריקה</button>
+<button id="reset" class="secondary hidden">הגדרות</button>
+
+<script>
+/* NFC test (D31). Runs in Chrome on Android (Web NFC), on a top-level HTTPS page.
+   A tag carries one NDEF text record "haslik:<uuid>". Every scan is POSTed to the NFC bridge script
+   (nfc/bridge.gs), which logs it; the tablet app shows the name or a picker for a new tag. */
+(function(){
+  'use strict';
+  var PREFIX = 'haslik:';
+  var ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+  var $ = function(id){ return document.getElementById(id); };
+  function get(k){ try { return localStorage.getItem(k) || ''; } catch(e){ return ''; } }
+  function put(k, v){ try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch(e){} }
+  var cfg = { url: get('nfc_url'), pin: get('nfc_pin') };
+  var reader = null, busy = false, lastKey = '', lastAt = 0, wakeLock = null;
+
+  function say(big, small, kind){
+    $('status').className = kind || ''; $('status').classList.remove('hidden');
+    $('big').textContent = big; $('small').textContent = small || '';
+  }
+  function vibrate(p){ try { navigator.vibrate && navigator.vibrate(p); } catch(e){} }
+
+  function bridge(body){
+    body.pin = cfg.pin;
+    // text/plain body = no CORS preflight; Apps Script answers through a redirect that allows any origin
+    return fetch(cfg.url, { method: 'POST', body: JSON.stringify(body) })
+      .then(function(r){ return r.json(); })
+      .then(function(r){ if (!r.ok) throw new Error(r.error || 'שגיאה'); return r; });
+  }
+
+  function readId(message){
+    for (var i = 0; i < message.records.length; i++){
+      var rec = message.records[i];
+      if (rec.recordType !== 'text') continue;
+      var text = new TextDecoder(rec.encoding || 'utf-8').decode(rec.data).trim();
+      if (text.indexOf(PREFIX) === 0 && ID_RE.test(text.slice(PREFIX.length))) return text.slice(PREFIX.length);
+    }
+    return '';
+  }
+  function newId(){
+    if (crypto.randomUUID) return crypto.randomUUID();
+    var b = crypto.getRandomValues(new Uint8Array(16)); b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128;
+    var h = Array.prototype.map.call(b, function(x){ return (x + 256).toString(16).slice(1); }).join('');
+    return h.slice(0,8)+'-'+h.slice(8,12)+'-'+h.slice(12,16)+'-'+h.slice(16,20)+'-'+h.slice(20);
+  }
+
+  function onTag(event){
+    var key = event.serialNumber || '';
+    if (busy || (key && key === lastKey && Date.now() - lastAt < 4000)) return; // the same tap, read twice
+    busy = true;
+    var id = '', wrote = false;
+    try { id = readId(event.message); } catch(e){ id = ''; }
+    var step = Promise.resolve();
+    if (!id){
+      id = newId(); wrote = true;
+      say('כותב מזהה…', 'להשאיר את התג צמוד לטלפון', 'warn');
+      step = reader.write({ records: [{ recordType: 'text', lang: 'en', data: PREFIX + id }] });
+    } else {
+      say('בודק…', '');
+    }
+    var written = !wrote;
+    step.then(function(){
+      written = true;
+      return bridge({ action: 'scan', tagId: id, serial: key });
+    }).then(function(r){
+      lastKey = key; lastAt = Date.now();
+      if (r.status === 'known'){ vibrate(120); say(r.name, 'יתרה: ₪' + (r.balance || 0), 'ok'); }
+      else { vibrate([80, 60, 80]); say('תג חדש', (wrote ? 'נכתב מזהה חדש. ' : '') + 'בחר שם בטאבלט', 'warn'); }
+    }).catch(function(e){
+      vibrate(400);
+      var m = (e && e.message) || String(e);
+      if (!written) m = 'הכתיבה לתג נכשלה – להחזיק צמוד ולנסות שוב (' + ((e && e.name) || '') + ')';
+      say('שגיאה', m, 'bad');
+    }).then(function(){ busy = false; });
+  }
+
+  function start(){
+    if (!('NDEFReader' in window)){ say('אין תמיכה ב-NFC', 'צריך Chrome באנדרואיד, עם NFC מופעל בהגדרות הטלפון', 'bad'); return; }
+    reader = new NDEFReader();
+    reader.scan().then(function(){
+      $('start').classList.add('hidden');
+      say('קרב/י תג', 'הטלפון מוכן לסריקה');
+      reader.onreading = onTag;
+      reader.onreadingerror = function(){ say('לא הצלחתי לקרוא', 'נסה שוב – אולי התג לא מפורמט', 'bad'); };
+      keepAwake();
+    }).catch(function(e){
+      say('לא ניתן להתחיל סריקה', (e && e.message) || String(e), 'bad');
+    });
+  }
+  // Web NFC works only while the page is visible, so keep the screen on
+  function keepAwake(){
+    if (!navigator.wakeLock || wakeLock) return;
+    navigator.wakeLock.request('screen').then(function(l){ wakeLock = l; l.addEventListener('release', function(){ wakeLock = null; }); }).catch(function(){});
+  }
+  document.addEventListener('visibilitychange', function(){ if (document.visibilityState === 'visible' && reader) keepAwake(); });
+
+  function showSetup(){
+    $('url').value = cfg.url; $('pin').value = '';
+    $('setup').classList.remove('hidden'); $('status').classList.add('hidden');
+    $('start').classList.add('hidden'); $('reset').classList.add('hidden');
+  }
+  function ready(){
+    $('setup').classList.add('hidden'); $('reset').classList.remove('hidden');
+    if (!reader){ $('start').classList.remove('hidden'); say('מוכן', 'לחץ "התחלת סריקה"'); }
+  }
+  $('setup').onsubmit = function(e){
+    e.preventDefault();
+    var url = $('url').value.trim(), pin = $('pin').value.trim();
+    if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(url)){ say('כתובת לא תקינה', 'צריך את הקישור שנגמר ב-‎/exec', 'bad'); return; }
+    cfg = { url: url, pin: pin };
+    say('בודק חיבור…', '');
+    bridge({ action: 'ping' }).then(function(){
+      put('nfc_url', url); put('nfc_pin', pin); ready();
+    }).catch(function(err){ say('החיבור נכשל', (err && err.message) || String(err), 'bad'); });
+  };
+  $('start').onclick = start;
+  $('reset').onclick = showSetup;
+
+  // the bridge link can arrive in the address: …/nfc/#https://script.google.com/macros/s/…/exec
+  var fromHash = decodeURIComponent(location.hash.slice(1));
+  if (fromHash){ cfg.url = fromHash; history.replaceState(null, '', location.pathname); }
+  if (cfg.url && cfg.pin && !fromHash) ready(); else showSetup();
+})();
+</script>
+</body>
+</html>

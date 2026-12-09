@@ -103,7 +103,12 @@ export interface InitData {
   inventory: InventoryItem[];
   expenses?: ExpensesState;
   reportUrl?: string;
+  nfc?: boolean; // NFC test is configured (D31)
 }
+
+/** NFC test (D31): the latest phone scan, `seq` = its row in the scans sheet. */
+export interface NfcScan { tagId: string; status: 'known' | 'unlinked'; name: string }
+export interface NfcPoll { seq: number; scan: NfcScan | null }
 
 export interface SyncCandidate { externalKey: string; first: string; last: string }
 export interface SyncPreview {
@@ -137,6 +142,8 @@ export interface ActionMap {
   'inventory.create': { payload: { name: string; amount: number }; result: InventoryResult };
   'inventory.setAmount': { payload: { itemId: string; amount: number }; result: InventoryResult };
   'inventory.delete': { payload: { itemId: string }; result: InventoryResult };
+  'nfc.poll': { payload: { after: number }; result: NfcPoll };
+  'nfc.link': { payload: { tagId: string; memberId: string }; result: { name: string } };
 }
 export type ActionName = keyof ActionMap;
 
