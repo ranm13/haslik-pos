@@ -1,40 +1,36 @@
-# NFC test (D31)
+# NFC cashier (D31, D32)
 
-An old Android phone reads and writes the tags, and the tablet runs the main app.
+An old Android phone (Pixel 6) reads and writes the tags. The tablet runs the main app and its **קופה** tab.
 
 ```
-tag ──► phone: nfc/index.html (GitHub Pages, Web NFC)
-          │ POST scan
+tag ──► phone: nfc/index.html (GitHub Pages, Web NFC) – writes haslik:<uuid> on a blank tag
+          │ POST scan (tag id only)
           ▼
-        NFC test script: nfc/bridge.gs (anonymous web app, own PIN)
-          │ writes the סריקות row
-          ▼
-        NFC spreadsheet  ◄── tablet main app polls it (nfc.poll) and links new tags (nfc.link)
+        NFC bridge script: nfc/bridge.gs (anonymous web app, own PIN) → סריקות tab of the NFC spreadsheet
+          ▲
+          │ while "charge" waits for a tag, the tablet polls the latest scan (nfc.poll)
+        main app (tablet): cart → pos.charge → תגים / ארנק / יומן מכירות + monthly file קופה – yyyy-MM
 ```
 
-## One-time setup (dedicated Google account)
+## One-time setup (done 2026-12-09)
+- NFC spreadsheet "הסליק – NFC" with its bound bridge script (Script Property `PIN`, `setup` run, deployed as a web app open to Anyone). The IDs are in Claude's memory.
+- In the main app, the Script Property `NFC_SHEET_ID` = the NFC spreadsheet's ID. This turns on the קופה tab.
+- **Phone:** open `https://ranm13.github.io/haslik-pos/nfc/` in Chrome. The bridge link is built in, so you type only the PIN, once. Tap "התחלת סריקה" (start scanning). Once Chrome has allowed NFC, later visits start scanning by themselves.
+- **Catalog:** the `מוצרים` tab in the system spreadsheet (created on first use, with examples). Columns: category, item, price, active, order.
 
-1. **NFC spreadsheet.** Create a new Google Sheet named "הסליק – NFC".
-2. **Test script.** In that sheet, open Extensions → Apps Script and paste `nfc/bridge.gs` over `Code.gs`.
-   - Project Settings → Script Properties → add `PIN`, the code you'll type on the phone.
-   - Run `setup` once and allow access. The log prints the spreadsheet ID.
-   - Deploy → New deployment → Web app. Set **Execute as: Me** and **Who has access: Anyone**. Copy the `/exec` link.
-3. **Main app.** In the main HaSlik project, go to Project Settings → Script Properties and add `NFC_SHEET_ID` = the ID from step 2.
-4. **Phone.** Turn on NFC in the phone's settings. Open `https://ranm13.github.io/haslik-pos/nfc/` in Chrome, paste the `/exec` link, enter the PIN, then tap Save and then "Start scanning". Adding the page to the home screen is handy.
-5. **Tablet.** Open the main app. An **NFC** button appears at the top. Tap it until it turns green (NFC on).
-
-## Test
+## Test (on `/dev`)
 
 | # | Do | Expect |
 |---|---|---|
-| 1 | Hold a blank tag to the phone | Phone: "כותב מזהה…" then "תג חדש". Tablet: popup asks who it belongs to |
-| 2 | Pick a name on the tablet and tap "שיוך" | Toast "התג שויך ל…". New row in `תגים` with balance 0 |
-| 3 | Hold the same tag again | Phone shows the name and balance. Tablet shows the name for 5 s |
-| 4 | Link a second tag to the same member | Refused: "ל… כבר יש תג" |
-| 5 | Tag whose popup was closed without a name | Next scan reuses its ID (no new write) and opens the popup again |
-| 6 | Type −5 in a balance cell | The sheet rejects it |
+| 1 | Add items, tap "חיוב", then hold a **blank** tag to the phone | Tablet: "תג חדש" → pick a name → "שיוך … וחיוב". Result shows the name and the balance after a ₪50 top-up minus the order |
+| 2 | Same tag, a small order | Charged from the balance, no popup |
+| 3 | An order bigger than the balance | "אין מספיק יתרה – לטעון N × ₪50?" → confirm → charged |
+| 4 | "בדיקת יתרה" + tag | Name and balance |
+| 5 | "ביטול" on the last action in "פעולות במשמרת" | Balance restored. The top-up row in `יומן מכירות` is marked בוטל |
+| 6 | A tag of someone removed from the members list | Can buy within the balance, no top-up offered |
+| 7 | Look in Drive, folder "… – יומן מכירות קופה" | File `קופה – yyyy-MM` with one row per item line |
 
-## Limits of the test
-- The tablet learns about a scan within about 2 seconds, because it polls.
-- The tag only holds a random ID and anyone can copy it. That's fine for a test, but a real wallet needs locking or signing (stage 8).
-- The phone page only works while it is open with the screen on. It keeps the screen awake itself.
+## Limits
+- The tablet sees a scan about 1–3 seconds after the tap, because it polls.
+- The tag holds only a random ID that anyone can copy. A real wallet needs locked or signed tags (stage 8).
+- The phone page works only while it is open with the screen on. It keeps the screen awake itself.

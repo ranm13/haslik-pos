@@ -2,9 +2,9 @@
  * HaSlik – NFC test bridge (D31). Paste into the Apps Script of the NFC spreadsheet
  * (Extensions → Apps Script), then follow nfc/README.md.
  *
- * The phone page (nfc/index.html on GitHub Pages) POSTs every scan here. This script owns two tabs:
- *   תגים     – שם חבר | מזהה תג | יתרה | נוצר | מפתח חבר   (rows are added by the tablet app)
+ * The phone page (nfc/index.html on GitHub Pages) POSTs every scan here and this script logs it in
  *   סריקות  – זמן | מזהה תג | מספר סידורי | תוצאה | שם     (one row per scan; the tablet polls it)
+ * Members, tags and balances live in the main app's spreadsheet (D32). The old תגים tab here is unused.
  * Script Property PIN = the code typed once on the phone. No secrets live in this file.
  */
 var TAGS = 'תגים', SCANS = 'סריקות';
@@ -63,33 +63,19 @@ function checkPin_(pin) {
   }
 }
 
-/** Logs the scan and says whether the tag is linked. The phone has already written a new id if the tag had none. */
+/** Logs the scan; the tablet (main app) reads the latest row while it waits for a tag (D32). */
 function scan_(req) {
   var tagId = String(req.tagId || '').toLowerCase();
   if (!TAG_RE.test(tagId)) throw new Error('מזהה תג לא תקין');
   var serial = String(req.serial || '').replace(/[^0-9a-fA-F:]/g, '').slice(0, 40);
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var tag = findTag_(ss.getSheetByName(TAGS), tagId);
   var lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
-    ss.getSheetByName(SCANS).appendRow([new Date(), "'" + tagId, "'" + serial, tag ? 'מוכר' : 'לא משויך', tag ? "'" + tag.name : '']);
+    SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SCANS).appendRow([new Date(), "'" + tagId, "'" + serial, 'נקלט', '']);
   } finally {
     lock.releaseLock();
   }
-  return tag ? { ok: true, status: 'known', name: tag.name, balance: tag.balance } : { ok: true, status: 'unlinked' };
-}
-
-function findTag_(sh, tagId) {
-  var last = sh.getLastRow();
-  if (last < 2) return null;
-  var rows = sh.getRange(2, 1, last - 1, 3).getValues();
-  for (var i = 0; i < rows.length; i++) {
-    if (String(rows[i][1]).replace(/^'/, '').trim() === tagId) {
-      return { name: String(rows[i][0]).replace(/^'/, ''), balance: Number(rows[i][2]) || 0 };
-    }
-  }
-  return null;
+  return { ok: true };
 }
 
 function json_(o) {

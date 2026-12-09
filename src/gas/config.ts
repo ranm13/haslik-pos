@@ -24,6 +24,7 @@ export const PROP = {
   MEMBERS_LAST_HEADER: 'MEMBERS_LAST_HEADER',
   MEMBERS_FIRST_HEADER: 'MEMBERS_FIRST_HEADER',
   NFC_SHEET_ID: 'NFC_SHEET_ID', // NFC test spreadsheet (D31); set by hand in Project Settings
+  POS_LOG_FOLDER_ID: 'POS_LOG_FOLDER_ID', // folder of the monthly POS sales logs (D32); POSLOG_<yyyy-MM> = each month's file
   /* One-time inputs typed by the user in Project Settings; setup() consumes and deletes them. */
   INITIAL_BAR_PIN: 'INITIAL_BAR_PIN',
   INITIAL_ADMIN_PIN: 'INITIAL_ADMIN_PIN',

@@ -103,12 +103,31 @@ export interface InitData {
   inventory: InventoryItem[];
   expenses?: ExpensesState;
   reportUrl?: string;
-  nfc?: boolean; // NFC test is configured (D31)
+  nfc?: boolean; // NFC is configured (D31) → the POS tab is shown
+  pos?: { catalog: PosItem[]; recent: PosRecent[] };
 }
 
-/** NFC test (D31): the latest phone scan, `seq` = its row in the scans sheet. */
-export interface NfcScan { tagId: string; status: 'known' | 'unlinked'; name: string }
-export interface NfcPoll { seq: number; scan: NfcScan | null }
+/** NFC (D31): the latest phone scan, `seq` = its row in the scans sheet. */
+export interface NfcPoll { seq: number; scan: { tagId: string } | null }
+
+/* ---------- NFC cashier (D32) ---------- */
+export interface PosItem { id: string; category: string; name: string; priceAgorot: Agorot }
+export interface PosRecent {
+  id: string;            // action id (clientTxId of the charge)
+  time: string;
+  name: string;
+  desc: string;
+  totalAgorot: Agorot;   // charged
+  topUpAgorot: Agorot;   // topped up in the same action
+  voided: boolean;
+  canUndo: boolean;
+}
+export interface PosChargeInput { tagId: string; items: { id: string; qty: number }[]; memberId?: string; topUps?: number }
+export type PosChargeResult =
+  | { status: 'needMember' }
+  | { status: 'needTopUp'; name: string; balanceAgorot: Agorot; totalAgorot: Agorot; topUps: number; topUpAgorot: Agorot }
+  | { status: 'done'; name: string; desc: string; totalAgorot: Agorot; topUpAgorot: Agorot; balanceAgorot: Agorot; recent: PosRecent[] };
+export type PosLookup = { known: false } | { known: true; name: string; balanceAgorot: Agorot; active: boolean };
 
 export interface SyncCandidate { externalKey: string; first: string; last: string }
 export interface SyncPreview {
@@ -143,7 +162,11 @@ export interface ActionMap {
   'inventory.setAmount': { payload: { itemId: string; amount: number }; result: InventoryResult };
   'inventory.delete': { payload: { itemId: string }; result: InventoryResult };
   'nfc.poll': { payload: { after: number }; result: NfcPoll };
-  'nfc.link': { payload: { tagId: string; memberId: string }; result: { name: string } };
+  'pos.charge': { payload: PosChargeInput; result: PosChargeResult };
+  'pos.undo': { payload: { actionId: string }; result: PosRecent[] };
+  'pos.lookup': { payload: { tagId: string }; result: PosLookup };
+  'pos.recent': { payload: void; result: PosRecent[] };
+  'pos.catalog': { payload: void; result: PosItem[] };
 }
 export type ActionName = keyof ActionMap;
 

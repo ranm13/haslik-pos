@@ -123,7 +123,7 @@ function configurePins(): string[] {
 }
 
 
-function ensureFolder(propKey: string, parent: GoogleAppsScript.Drive.Folder, name: string): GoogleAppsScript.Drive.Folder {
+export function ensureFolder(propKey: string, parent: GoogleAppsScript.Drive.Folder, name: string): GoogleAppsScript.Drive.Folder {
   const id = getProp(propKey);
   if (id) {
     try { const f = DriveApp.getFolderById(id); if (!f.isTrashed()) return f; } catch { /* deleted */ }

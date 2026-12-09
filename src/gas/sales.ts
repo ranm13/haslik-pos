@@ -2,6 +2,7 @@ import type { CardType, Role, SaleInput, ShiftState } from '../shared/api';
 import { toAgorot, toShekels } from '../shared/money';
 import { AppError } from '../core/errors';
 import { canUndo, checkVoid, saleTotal, validateSaleInput } from '../core/sales';
+import { TOPUP_TYPE } from '../core/wallet';
 import { asText, cleanText, fromText } from '../core/text';
 import { minutesBetween, shiftDate } from '../core/time';
 import { alreadyDone, audit, markDone } from './audit';
@@ -42,7 +43,7 @@ export function getShiftState(role: Role): ShiftState {
         note: fromText(r[S.NOTE]),
         inList: r[S.INLIST] === 'כן',
         voided,
-        canUndo: canUndo(role, voided, minutesBetween(ts, now)),
+        canUndo: fromText(r[S.TYPE]) !== TOPUP_TYPE && canUndo(role, voided, minutesBetween(ts, now)), // top-ups: undo from the POS only
       });
     }
   }
@@ -81,6 +82,7 @@ export function voidSale(ctx: Ctx, saleId: string): ShiftState {
     const row = findRow(sh, id);
     if (!row) throw new AppError('NOT_FOUND', 'הרישום לא נמצא');
     const r = sh.getRange(row, 1, 1, SALES_HEADERS.length).getValues()[0];
+    if (fromText(r[S.TYPE]) === TOPUP_TYPE) throw new AppError('VALIDATION', 'טעינה של הארנק מבוטלת רק ממסך הקופה');
     const result = checkVoid({
       role: ctx.role,
       status: r[S.STATUS] === VOIDED ? 'voided' : 'active',

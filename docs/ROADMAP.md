@@ -203,6 +203,22 @@ Every stage ends in a state that works in production. A stage does not start bef
 - Scanning an unlinked tag offers "link to a member?".
 - **Acceptance:** 20 consecutive scans with no misses, and re-linking a lost tag works end to end.
 
+### Stage 6N – NFC cashier (D32, replaces the order of stages 4–6 for the bar)
+User decisions 2026-12-09. Builds on the NFC test (D31): the Pixel 6 reads/writes tags (`nfc/index.html`), the tablet runs the main app.
+- **Phone connects by itself:** the test script's `/exec` link is built into the phone page; the PIN is typed once. The phone only reports tag ids; all logic is on the tablet/server.
+- **Catalog:** sheet `מוצרים` in the system spreadsheet (category, item, price, active, order), edited in Google Sheets. Categories: שתייה, קוקטיילים, אוכל, מיוחדים.
+- **POS screen:** category tabs → items into a cart → "charge" → wait for a tag → result (name, total, new balance). "Balance check" waits for a tag and shows name + balance.
+- **Wallet** (system spreadsheet): `תגים` (tag → member key) and `ארנק` (one row per top-up / charge; balance = sum of active rows; undo = status `בוטל`). Server-side, inside the lock, idempotent on clientTxId:
+  - unknown/empty tag → pick a name → link + top-up + charge in one action (a new tag always gets at least one ₪50 top-up);
+  - enough balance → charge; not enough → "top up N × ₪50?" (smallest N that covers the order) → top-up + charge in one action;
+  - member no longer on the external list → charge from the balance only, no top-up;
+  - a member who gets a new tag keeps the balance; the old tag stops working;
+  - undo of a whole action (charge + its top-up) within 30 minutes, only if it is the member's last action.
+- **Top-up = ticket sale:** each top-up is written to `יומן מכירות` as type `טעינה ₪50` (qty = N), so the monthly report and billing keep working. Such rows are undone only from the POS (never from the tickets tab).
+- **Monthly sales log for analytics:** one spreadsheet per month (`קופה – yyyy-MM`) in a dedicated Drive folder, one row per cart line (time, shift date, action id, member, category, item, qty, unit price, total, status). Undo marks the lines `בוטל`.
+- The tickets tab stays until the user says otherwise.
+- **Acceptance:** on `/dev`: new tag → link + ₪50 + charge; known tag → charge; short balance → top-up popup; removed member → no top-up; undo; the month file has the lines.
+
 ### Stage 7 – Full stock management
 - Movement-based stock: receiving goods, stock count (enter the actual quantity, the system records the difference), waste.
 - A POS charge of a product with `trackStock` creates SALE, and an undo creates REVERSAL (rule 7).
@@ -277,6 +293,7 @@ Read docs/ROADMAP.md, CLAUDE.md, docs/PARITY.md and docs/DATA_MODEL.md. We are i
 | 3 | Credits in expenses | 🟡 | Refunds + expense edit done 2026-11-23 (D27), released together with stage 1 |
 | 4 | Product catalog | ⬜ | |
 | 5 | Wallet and POS | ⬜ | |
-| 6 | NFC | 🟡 | Test started 2026-12-09 (D31): phone reads/writes tags, tablet links them – `nfc/README.md` |
+| 6 | NFC | 🟡 | Test works 2026-12-09 (D31): phone reads/writes tags, tablet links them – `nfc/README.md` |
+| 6N | NFC cashier | 🟡 | Planned and started 2026-12-09 (D32) |
 | 7 | Full stock management | 🟡 | Simple inventory done 2026-11-25 (D29): manual amounts, decreases feed חוסרים. Not yet: link to POS sales, receiving goods, stock count |
 | 8 | Hardening | ⬜ | |

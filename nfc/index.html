@@ -50,7 +50,9 @@ input{font:inherit;font-size:18px;padding:12px;border-radius:10px;border:2.5px s
   var $ = function(id){ return document.getElementById(id); };
   function get(k){ try { return localStorage.getItem(k) || ''; } catch(e){ return ''; } }
   function put(k, v){ try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch(e){} }
-  var cfg = { url: get('nfc_url'), pin: get('nfc_pin') };
+  // The NFC bridge script (nfc/bridge.gs). Not a secret: every call needs the PIN, typed once on the phone.
+  var BRIDGE_URL = 'https://script.google.com/macros/s/AKfycbxYRTGDEw1jOCMIrFaiTLtlqcbiymeZN2w0BKlS831u0lw-8EpOARj6RoYSs8CGbxRctQ/exec';
+  var cfg = { url: get('nfc_url') || BRIDGE_URL, pin: get('nfc_pin') };
   var reader = null, busy = false, lastKey = '', lastAt = 0, wakeLock = null;
 
   function say(big, small, kind){
@@ -101,10 +103,10 @@ input{font:inherit;font-size:18px;padding:12px;border-radius:10px;border:2.5px s
     step.then(function(){
       written = true;
       return bridge({ action: 'scan', tagId: id, serial: key });
-    }).then(function(r){
+    }).then(function(){
       lastKey = key; lastAt = Date.now();
-      if (r.status === 'known'){ vibrate(120); say(r.name, 'יתרה: ₪' + (r.balance || 0), 'ok'); }
-      else { vibrate([80, 60, 80]); say('תג חדש', (wrote ? 'נכתב מזהה חדש. ' : '') + 'בחר שם בטאבלט', 'warn'); }
+      vibrate(wrote ? [80, 60, 80] : 120);
+      say('נקלט ✓', (wrote ? 'תג חדש – נכתב מזהה. ' : '') + 'ממשיכים בטאבלט', 'ok');
     }).catch(function(e){
       vibrate(400);
       var m = (e && e.message) || String(e);
@@ -159,6 +161,10 @@ input{font:inherit;font-size:18px;padding:12px;border-radius:10px;border:2.5px s
   var fromHash = decodeURIComponent(location.hash.slice(1));
   if (fromHash){ cfg.url = fromHash; history.replaceState(null, '', location.pathname); }
   if (cfg.url && cfg.pin && !fromHash) ready(); else showSetup();
+  // With the PIN saved, start scanning right away when Chrome allows it (a permission granted before)
+  if (cfg.pin && 'NDEFReader' in window && navigator.permissions) {
+    navigator.permissions.query({ name: 'nfc' }).then(function(p){ if (p.state === 'granted' && !reader) start(); }).catch(function(){});
+  }
 })();
 </script>
 </body>

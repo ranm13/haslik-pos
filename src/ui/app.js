@@ -47,7 +47,7 @@
   }
   function errMsg(e){ var m=(e&&e.message)||String(e); return m.replace(/^Exception:\s*/,''); }
   function show(view){
-    ['vLoading','vPin','vSell','vInv','vTodo','vExp'].forEach(function(v){ $(v).classList.toggle('hidden', v!==view); });
+    ['vLoading','vPin','vPos','vSell','vInv','vTodo','vExp'].forEach(function(v){ $(v).classList.toggle('hidden', v!==view); });
     $('hdr').classList.toggle('hidden', view==='vLoading'||view==='vPin');
   }
 
@@ -57,7 +57,7 @@
   var CACHE_KEY = 'hasalik_init';
   function saveCache(d){
     store(CACHE_KEY, JSON.stringify({ role:d.role, pubName:d.pubName, period:d.period, cardTypes:d.cardTypes,
-      shift:d.shift, todos:d.todos, inventory:d.inventory, reportUrl:d.reportUrl, nfc:d.nfc }));
+      shift:d.shift, todos:d.todos, inventory:d.inventory, reportUrl:d.reportUrl, nfc:d.nfc, pos:d.pos }));
   }
   function loadCache(){ try { return JSON.parse(load(CACHE_KEY) || 'null'); } catch(e){ return null; } }
 
@@ -86,10 +86,9 @@
     if (isAdmin && d.expenses) renderExpenses(d.expenses);
     if (isAdmin) $('reportLink').href = d.reportUrl || '#';
     if ($('q').value) renderResults();
-    $('nfcBtn').classList.toggle('hidden', !d.nfc);
-    if (d.nfc && !S.nfcOn && load(NFC_KEY)) nfcSet(true);
-    if (!d.nfc && S.nfcOn) nfcSet(false);
-    if (first){ show('vSell'); setTab('sell'); }
+    $('tabPos').classList.toggle('hidden', !d.pos);
+    if (d.pos){ P.catalog = d.pos.catalog || []; P.recent = d.pos.recent || []; renderPos(); }
+    if (first) setTab(d.pos ? 'pos' : 'sell');
   }
 
   var loadTimer = null;
@@ -138,7 +137,8 @@
   function setTab(v){
     Array.prototype.forEach.call(document.querySelectorAll('.tab'), function(b){ b.classList.toggle('on', b.dataset.view===v); });
     S.tab = v;
-    show({ sell:'vSell', inv:'vInv', todo:'vTodo', exp:'vExp' }[v] || 'vSell');
+    show({ pos:'vPos', sell:'vSell', inv:'vInv', todo:'vTodo', exp:'vExp' }[v] || 'vSell');
+    if (v==='pos') refreshPos();
     if (v==='exp' && !$('exDate').value) $('exDate').value = todayISO();
     if (v==='todo') refreshTodos();
     if (v==='inv') refreshInv();
@@ -497,71 +497,161 @@
   $('invAmount').onkeydown = function(e){ if(e.key==='Enter') addItem(); };
   $('invName').oninput = $('invAmount').oninput = function(){ S.invReq=null; };
 
-  /* ---------- NFC test (D31) ---------- */
-  /* The phone (nfc/index.html) reads/writes the tag and logs each scan in the NFC spreadsheet.
-     While "NFC" is on, the tablet asks for the latest scan every ~1.5 s: a known tag shows its holder,
-     a new tag opens a member picker and links the tag (balance 0). */
-  var NFC_KEY = 'hasalik_nfc', nfcTimer = null, nfcCloseT = null;
-  S.nfcOn = false; S.nfcSeq = -1; S.nfcBusy = false; S.nfcSaving = false; S.nfcScan = null; S.nfcSel = null;
-  function nfcSet(on){
-    S.nfcOn = on; store(NFC_KEY, on ? '1' : null); S.nfcSeq = -1;
-    $('nfcBtn').classList.toggle('on', on); $('nfcBtn').textContent = on ? 'NFC פעיל' : 'NFC';
-    clearTimeout(nfcTimer);
-    if (on) nfcPoll();
+  /* ---------- קופה – NFC cashier (D32) ---------- */
+  /* Items go into a cart → "charge" → the tablet waits for a tag from the phone (nfc.poll, only while waiting)
+     → pos.charge. The server answers done / needMember (new tag: pick a name) / needTopUp (confirm N × ₪50).
+     Every step of one order reuses the same clientTxId, so a retry can never charge twice. */
+  var P = { catalog:[], recent:[], cat:'', cart:{}, kind:'', tagId:'', req:'', sel:null, topUps:0, busy:false, waitT:null, waitUntil:0, closeT:null };
+  S.nfcSeq = -1;
+  function cartLines(){
+    return Object.keys(P.cart).map(function(id){
+      var it = P.catalog.find(function(x){ return x.id===id; });
+      return it ? { id:id, qty:P.cart[id], name:it.name, priceAgorot:it.priceAgorot } : null;
+    }).filter(Boolean);
   }
-  function nfcPoll(){
-    clearTimeout(nfcTimer);
-    if (!S.nfcOn) return;
-    if (document.visibilityState !== 'visible' || S.nfcBusy || S.nfcSaving){ nfcTimer = setTimeout(nfcPoll, 2000); return; }
-    S.nfcBusy = true;
+  function cartTotal(){ return cartLines().reduce(function(a,l){ return a + l.qty*l.priceAgorot; }, 0); }
+  function renderPos(){
+    var cats = [];
+    P.catalog.forEach(function(x){ if (cats.indexOf(x.category) < 0) cats.push(x.category); });
+    if (cats.indexOf(P.cat) < 0) P.cat = cats[0] || '';
+    $('posCats').innerHTML = cats.map(function(c){
+      return '<button class="chip'+(c===P.cat?' on':'')+'" data-c="'+esc(c)+'"><span class="cn">'+esc(c)+'</span></button>';
+    }).join('');
+    var items = P.catalog.filter(function(x){ return x.category===P.cat; });
+    $('posItems').innerHTML = items.length ? items.map(function(x){
+      var q = P.cart[x.id] || 0;
+      return '<button class="positem" data-id="'+esc(x.id)+'">'+(q?'<span class="c">'+q+'</span>':'')+
+        '<span class="n">'+esc(x.name)+'</span><span class="p">'+money(x.priceAgorot)+'</span></button>';
+    }).join('') : '<div class="hint">אין פריטים – הוסף בגיליון "מוצרים"</div>';
+    var lines = cartLines();
+    $('posCart').innerHTML = lines.length ? lines.map(function(l){
+      return '<div class="row" data-id="'+esc(l.id)+'"><div class="main"><div class="t">'+esc(l.name)+'</div></div>'+
+        '<div class="qtyctl"><button class="mini" data-act="dec" aria-label="פחות">−</button><span class="qtyval">'+l.qty+'</span>'+
+        '<button class="mini" data-act="inc" aria-label="יותר">+</button></div><span class="amt">'+money(l.qty*l.priceAgorot)+'</span></div>';
+    }).join('') : '<div class="hint">בחר פריטים</div>';
+    var total = cartTotal();
+    $('posTotal').textContent = money(total);
+    $('posCharge').disabled = !lines.length;
+    $('posCharge').textContent = lines.length ? 'חיוב '+money(total)+' – קרב תג' : 'חיוב – קרב תג';
+    $('posRecent').innerHTML = P.recent.length ? P.recent.map(function(r){
+      return '<div class="row'+(r.voided?' void':'')+'"><div class="main"><div class="t">'+esc(r.name)+(r.topUpAgorot?'<span class="tag">טעינה '+money(r.topUpAgorot)+'</span>':'')+'</div>'+
+        '<div class="s">'+esc(r.time)+' · '+esc(r.desc)+(r.voided?' · בוטל':'')+'</div></div>'+
+        '<span class="amt">'+money(r.totalAgorot)+'</span>'+
+        (r.canUndo?'<button class="undo" data-id="'+esc(r.id)+'">ביטול</button>':'')+'</div>';
+    }).join('') : '<div class="hint">עוד אין פעולות במשמרת</div>';
+  }
+  function refreshPos(){
+    api('pos.catalog').then(function(c){ P.catalog = c; renderPos(); }).catch(function(){});
+    api('pos.recent').then(function(r){ P.recent = r; renderPos(); }).catch(function(){});
+    if (S.nfcSeq < 0) api('nfc.poll', { after:-1 }, null, 15000).then(function(r){ if (S.nfcSeq < 0) S.nfcSeq = r.seq; }).catch(function(){});
+  }
+  $('posCats').onclick = function(e){ var c = e.target.closest('.chip'); if (!c) return; P.cat = c.dataset.c; renderPos(); };
+  $('posItems').onclick = function(e){
+    var b = e.target.closest('.positem'); if (!b) return;
+    var id = b.dataset.id; P.cart[id] = Math.min(20, (P.cart[id] || 0) + 1); renderPos();
+  };
+  $('posCart').onclick = function(e){
+    var b = e.target.closest('[data-act]'); if (!b) return;
+    var id = b.closest('.row').dataset.id, q = P.cart[id] || 0;
+    if (b.dataset.act==='inc') P.cart[id] = Math.min(20, q + 1);
+    else if (q > 1) P.cart[id] = q - 1; else delete P.cart[id];
+    renderPos();
+  };
+  $('posClear').onclick = function(){ P.cart = {}; renderPos(); };
+  $('posCharge').onclick = function(){ if (cartLines().length) startWait('charge'); };
+  $('posBalance').onclick = function(){ startWait('lookup'); };
+  $('posRecent').onclick = function(e){
+    var b = e.target.closest('.undo'); if (!b) return;
+    twoTap(b, function(){
+      api('pos.undo', { actionId: b.dataset.id }).then(function(r){ P.recent = r; renderPos(); toast('הפעולה בוטלה – הסכום הוחזר ליתרה','warn'); })
+        .catch(function(err){ b.disabled = false; toast(errMsg(err),'bad'); });
+    });
+  };
+
+  /* the sheet: wait → (pick | topup) → result / error */
+  function sheetMode(o){
+    clearTimeout(P.closeT);
+    $('psTitle').textContent = o.title || ''; $('psSub').textContent = o.sub || '';
+    $('psBig').classList.toggle('hidden', !o.big); $('psBig').textContent = o.big || '';
+    $('psWait').classList.toggle('hidden', !o.wait);
+    $('psPick').classList.toggle('hidden', !o.pick);
+    $('psOk').classList.toggle('hidden', !o.ok); $('psOk').textContent = o.ok || ''; $('psOk').disabled = !!o.okDisabled;
+    $('psCancel').textContent = o.cancel || 'ביטול'; $('psCancel').disabled = !!o.busy;
+    P.onOk = o.onOk || null;
+    $('posSheet').classList.remove('hidden');
+  }
+  function closeSheetPos(){ clearTimeout(P.waitT); clearTimeout(P.closeT); P.kind = ''; $('posSheet').classList.add('hidden'); }
+  $('psCancel').onclick = function(){ if (!P.busy) closeSheetPos(); };
+  $('psOk').onclick = function(){ if (P.onOk && !P.busy) P.onOk(); };
+
+  function startWait(kind){
+    P.kind = kind; P.tagId = ''; P.sel = null; P.topUps = 0; P.req = uid();
+    P.waitUntil = Date.now() + 120000;
+    sheetMode({ title:'קרב/י תג לטלפון', sub: kind==='charge' ? 'לחיוב '+money(cartTotal()) : 'בדיקת יתרה', wait:true });
+    pollWait();
+  }
+  function pollWait(){
+    clearTimeout(P.waitT);
+    if (!P.kind || P.tagId) return;
+    if (Date.now() > P.waitUntil){ sheetMode({ title:'לא הגיע תג', sub:'עברו 2 דקות – אפשר לנסות שוב', cancel:'סגירה' }); P.kind=''; return; }
+    var kind = P.kind;
     api('nfc.poll', { after: S.nfcSeq }, null, 15000).then(function(r){
       var first = S.nfcSeq < 0; S.nfcSeq = r.seq;
-      if (!first && r.scan) nfcShow(r.scan);
+      if (P.kind !== kind) return;
+      if (!first && r.scan){ P.tagId = r.scan.tagId; return kind==='charge' ? doCharge() : doLookup(); }
+    }).catch(function(e){ if (e.code==='NOT_CONFIGURED'){ toast(errMsg(e),'bad'); closeSheetPos(); } })
+      .then(function(){ if (P.kind===kind && !P.tagId) P.waitT = setTimeout(pollWait, 1200); });
+  }
+  function doLookup(){
+    sheetMode({ title:'רגע…', wait:true });
+    api('pos.lookup', { tagId:P.tagId }).then(function(r){
+      if (!r.known) sheetMode({ title:'תג לא משויך', sub:'הוא ישויך בחיוב הראשון', cancel:'סגירה' });
+      else sheetMode({ title:r.name, sub: r.active ? 'יתרה' : 'יתרה · לא ברשימה – אי אפשר לטעון', big: money(r.balanceAgorot), cancel:'סגירה' });
+      P.closeT = setTimeout(closeSheetPos, 6000);
+    }).catch(function(e){ sheetMode({ title:'שגיאה', sub:errMsg(e), cancel:'סגירה' }); });
+  }
+  function doCharge(){
+    P.busy = true;
+    sheetMode({ title:'מחייב…', sub:'', wait:true, busy:true });
+    var payload = { tagId:P.tagId, items: cartLines().map(function(l){ return { id:l.id, qty:l.qty }; }) };
+    if (P.sel) payload.memberId = P.sel.id;
+    if (P.topUps) payload.topUps = P.topUps;
+    api('pos.charge', payload, P.req).then(function(r){
+      P.busy = false;
+      if (r.status === 'needMember') return showPick();
+      if (r.status === 'needTopUp'){
+        return sheetMode({ title:'אין מספיק יתרה', sub: r.name+' · יתרה '+money(r.balanceAgorot)+' · הזמנה '+money(r.totalAgorot),
+          big: 'לטעון '+(r.topUps>1 ? r.topUps+' × ' : '')+'₪50?', ok:'טעינה '+money(r.topUpAgorot)+' וחיוב',
+          onOk: function(){ P.topUps = r.topUps; doCharge(); } });
+      }
+      P.cart = {}; P.recent = r.recent || P.recent; renderPos(); P.kind = '';
+      sheetMode({ title:r.name, sub:'חויב '+money(r.totalAgorot)+(r.topUpAgorot ? ' · נטען '+money(r.topUpAgorot) : '')+' · '+r.desc,
+        big:'יתרה '+money(r.balanceAgorot), cancel:'סגירה' });
+      P.closeT = setTimeout(closeSheetPos, 5000);
     }).catch(function(e){
-      if (e.code === 'NOT_CONFIGURED'){ toast(errMsg(e), 'bad'); nfcSet(false); }
-    }).then(function(){ S.nfcBusy = false; if (S.nfcOn) nfcTimer = setTimeout(nfcPoll, 1500); });
+      P.busy = false; // same clientTxId on retry – can't charge twice
+      sheetMode({ title:'החיוב לא בוצע', sub:errMsg(e), ok:'לנסות שוב', onOk: doCharge });
+    });
   }
-  function nfcShow(sc){
-    clearTimeout(nfcCloseT);
-    S.nfcScan = sc; S.nfcSel = null; S.nfcReq = uid();
-    var known = sc.status === 'known';
-    $('nfcTitle').textContent = known ? sc.name : 'תג חדש';
-    $('nfcSub').textContent = known ? 'בעל/ת התג' : 'למי לשייך את התג? (יתרה התחלתית 0)';
-    $('nfcPick').classList.toggle('hidden', known);
-    $('nfcSheet').classList.remove('hidden');
-    if (known) nfcCloseT = setTimeout(nfcClose, 5000);
-    else { $('nfcQ').value = ''; nfcRender(); setTimeout(function(){ $('nfcQ').focus(); }, 60); }
+  function showPick(){
+    var n = Math.max(1, Math.ceil(cartTotal() / 5000));
+    sheetMode({ title:'תג חדש', sub:'למי לשייך? תיטען יתרה של '+money(n*5000)+' ('+n+' × ₪50)', pick:true,
+      ok:'בחר שם מהרשימה', okDisabled:true, onOk: function(){ if (P.sel){ P.topUps = n; doCharge(); } } });
+    $('psQ').value = ''; renderPick(); setTimeout(function(){ $('psQ').focus(); }, 60);
   }
-  function nfcClose(){ clearTimeout(nfcCloseT); $('nfcSheet').classList.add('hidden'); S.nfcScan = null; S.nfcSel = null; }
-  function nfcRender(){
-    var hits = matchMembers($('nfcQ').value);
-    $('nfcResults').innerHTML = !hits ? '<li class="hint">הקלד 2 אותיות לפחות</li>' : !hits.length ? '<li class="hint">לא נמצא ברשימה</li>' :
+  function renderPick(){
+    var hits = matchMembers($('psQ').value);
+    $('psResults').innerHTML = !hits ? '<li class="hint">הקלד 2 אותיות לפחות</li>' : !hits.length ? '<li class="hint">לא נמצא ברשימה</li>' :
       hits.map(function(m){
-        return '<li class="member'+(S.nfcSel && S.nfcSel.id===m.id ? ' on' : '')+'" data-id="'+esc(m.id)+'"><span class="nm">'+esc(m.first)+' '+esc(m.last)+'</span></li>';
+        return '<li class="member'+(P.sel && P.sel.id===m.id ? ' on' : '')+'" data-id="'+esc(m.id)+'"><span class="nm">'+esc(m.first)+' '+esc(m.last)+'</span></li>';
       }).join('');
-    var b = $('nfcLink');
-    b.disabled = !S.nfcSel || S.nfcSaving;
-    b.textContent = S.nfcSaving ? 'שומר…' : S.nfcSel ? 'שיוך התג ל'+S.nfcSel.first+' '+S.nfcSel.last : 'בחר שם מהרשימה';
+    $('psOk').disabled = !P.sel;
+    $('psOk').textContent = P.sel ? 'שיוך ל'+P.sel.first+' '+P.sel.last+' וחיוב' : 'בחר שם מהרשימה';
   }
-  $('nfcQ').oninput = nfcRender;
-  $('nfcResults').onclick = function(e){
+  $('psQ').oninput = renderPick;
+  $('psResults').onclick = function(e){
     var li = e.target.closest('.member'); if (!li) return;
-    S.nfcSel = S.data.members.find(function(x){ return x.id===li.dataset.id; }) || null;
-    S.nfcReq = uid(); nfcRender();
-  };
-  $('nfcLink').onclick = function(){
-    if (!S.nfcSel || !S.nfcScan || S.nfcSaving) return;
-    S.nfcSaving = true; nfcRender();
-    api('nfc.link', { tagId: S.nfcScan.tagId, memberId: S.nfcSel.id }, S.nfcReq).then(function(r){
-      nfcClose(); toast('✓ התג שויך ל'+r.name);
-    }).catch(function(e){ toast('לא נשמר: '+errMsg(e), 'bad'); })
-      .then(function(){ S.nfcSaving = false; if (S.nfcScan) nfcRender(); });
-  };
-  $('nfcClose').onclick = nfcClose;
-  $('nfcSheet').onclick = function(e){ if (e.target===this) nfcClose(); };
-  $('nfcBtn').onclick = function(){
-    nfcSet(!S.nfcOn);
-    toast(S.nfcOn ? 'מקשיב לסריקות מהטלפון' : 'הקשבה ל-NFC כבויה', S.nfcOn ? 'ok' : 'warn');
+    P.sel = S.data.members.find(function(x){ return x.id===li.dataset.id; }) || null; renderPick();
   };
 
   // refresh the shift summary when the app comes back to the foreground
@@ -570,6 +660,7 @@
       api('shift.get').then(renderShift).catch(function(){});
       if (S.tab==='todo') refreshTodos();
       if (S.tab==='inv') refreshInv();
+      if (S.tab==='pos') refreshPos();
     }
   });
 
