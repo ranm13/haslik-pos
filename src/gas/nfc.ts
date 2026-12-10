@@ -23,13 +23,37 @@ function scansSheet(): GoogleAppsScript.Spreadsheet.Sheet {
   return sh;
 }
 
-/** The latest scan, if it is newer than `after` (a row number) and recent. after < 0 = only learn the current position. */
-export function pollScan(after: number): NfcPoll {
-  const sh = scansSheet();
+function latest(sh: GoogleAppsScript.Spreadsheet.Sheet, after: number): NfcPoll {
   const last = sh.getLastRow();
   if (!(after >= 0) || last <= after || last < 2) return { seq: last, scan: null };
   const v = sh.getRange(last, 1, 1, 2).getValues()[0];
   if (Date.now() - toDate(v[0]).getTime() > FRESH_MS) return { seq: last, scan: null };
   const tagId = String(v[1] == null ? '' : v[1]).replace(/^'/, '').trim().toLowerCase();
   return { seq: last, scan: TAG_RE.test(tagId) ? { tagId } : null };
+}
+
+/** The latest scan, if it is newer than `after` (a row number) and recent. after < 0 = only learn the current position. */
+export function pollScan(after: number): NfcPoll {
+  return latest(scansSheet(), after);
+}
+
+const WAIT_MS = 20 * 1000;
+const STEP_MS = 250;
+
+/**
+ * Long wait (D32 speed-up): one call from the tablet stays on the server and checks the scans sheet every
+ * ~¼ s, returning as soon as a new scan arrives (or after 20 s with scan = null; the page then calls again).
+ * The sheet is opened again on each check so a row written meanwhile by the bridge script is always seen.
+ */
+export function waitScan(after: number): NfcPoll {
+  if (!(after >= 0)) return pollScan(after);
+  const end = Date.now() + WAIT_MS;
+  let seen = after;
+  for (;;) {
+    const r = latest(scansSheet(), seen);
+    if (r.scan) return r;
+    seen = Math.max(seen, r.seq); // a stale or unreadable row: skip it
+    if (Date.now() > end) return { seq: seen, scan: null };
+    Utilities.sleep(STEP_MS);
+  }
 }

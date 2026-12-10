@@ -501,7 +501,7 @@
   /* Items go into a cart → "charge" → the tablet waits for a tag from the phone (nfc.poll, only while waiting)
      → pos.charge. The server answers done / needMember (new tag: pick a name) / needTopUp (confirm N × ₪50).
      Every step of one order reuses the same clientTxId, so a retry can never charge twice. */
-  var P = { catalog:[], recent:[], cat:'', cart:{}, kind:'', tagId:'', req:'', sel:null, topUps:0, busy:false, waitT:null, waitUntil:0, closeT:null };
+  var P = { catalog:[], recent:[], cat:'', cart:{}, kind:'', tagId:'', req:'', sel:null, topUps:0, busy:false, waitT:null, waitUntil:0, closeT:null, gen:0 };
   S.nfcSeq = -1;
   function cartLines(){
     return Object.keys(P.cart).map(function(id){
@@ -581,28 +581,34 @@
     P.onOk = o.onOk || null; P.onAlt = o.onAlt || null;
     $('posSheet').classList.remove('hidden');
   }
-  function closeSheetPos(){ clearTimeout(P.waitT); clearTimeout(P.closeT); P.kind = ''; $('posSheet').classList.add('hidden'); }
+  function closeSheetPos(){ clearTimeout(P.waitT); clearTimeout(P.closeT); P.kind = ''; P.gen++; $('posSheet').classList.add('hidden'); }
   $('psCancel').onclick = function(){ if (!P.busy) closeSheetPos(); };
   $('psOk').onclick = function(){ if (P.onOk && !P.busy) P.onOk(); };
   $('psAlt').onclick = function(){ var b = this; if (P.onAlt && !P.busy) twoTap(b, P.onAlt); };
 
   function startWait(kind){
-    P.kind = kind; P.tagId = ''; P.sel = null; P.topUps = 0; P.req = uid();
+    P.gen++; P.kind = kind; P.tagId = ''; P.sel = null; P.topUps = 0; P.req = uid();
     P.waitUntil = Date.now() + 120000;
     sheetMode({ title:'קרב/י תג לטלפון', sub: kind==='charge' ? 'לחיוב '+money(cartTotal()) : kind==='tag' ? 'ניהול תג' : 'בדיקת יתרה', wait:true });
     pollWait();
   }
+  /* One long call (nfc.wait) stays on the server and returns the moment the phone reports a tag, or after
+     20 s with nothing – then it is called again. P.gen drops answers of a wait that was cancelled meanwhile. */
   function pollWait(){
     clearTimeout(P.waitT);
     if (!P.kind || P.tagId) return;
-    if (Date.now() > P.waitUntil){ sheetMode({ title:'לא הגיע תג', sub:'עברו 2 דקות – אפשר לנסות שוב', cancel:'סגירה' }); P.kind=''; return; }
-    var kind = P.kind;
-    api('nfc.poll', { after: S.nfcSeq }, null, 15000).then(function(r){
+    if (Date.now() > P.waitUntil){ P.gen++; P.kind=''; sheetMode({ title:'לא הגיע תג', sub:'עברו 2 דקות – אפשר לנסות שוב', cancel:'סגירה' }); return; }
+    var gen = P.gen, kind = P.kind;
+    api('nfc.wait', { after: S.nfcSeq }, null, 35000).then(function(r){
+      if (gen !== P.gen) return;
       var first = S.nfcSeq < 0; S.nfcSeq = r.seq;
-      if (P.kind !== kind) return;
       if (!first && r.scan){ P.tagId = r.scan.tagId; return kind==='charge' ? doCharge() : kind==='tag' ? doTag() : doLookup(); }
-    }).catch(function(e){ if (e.code==='NOT_CONFIGURED'){ toast(errMsg(e),'bad'); closeSheetPos(); } })
-      .then(function(){ if (P.kind===kind && !P.tagId) P.waitT = setTimeout(pollWait, 1200); });
+      pollWait();
+    }).catch(function(e){
+      if (gen !== P.gen) return;
+      if (e.code==='NOT_CONFIGURED'){ toast(errMsg(e),'bad'); closeSheetPos(); return; }
+      P.waitT = setTimeout(pollWait, 1000);
+    });
   }
   function doLookup(){
     sheetMode({ title:'רגע…', wait:true });
@@ -626,7 +632,8 @@
           big: 'לטעון '+(r.topUps>1 ? r.topUps+' × ' : '')+'₪50?', ok:'טעינה '+money(r.topUpAgorot)+' וחיוב',
           onOk: function(){ P.topUps = r.topUps; doCharge(); } });
       }
-      P.cart = {}; P.recent = r.recent || P.recent; renderPos(); P.kind = '';
+      P.cart = {}; renderPos(); P.kind = '';
+      api('pos.recent').then(function(list){ P.recent = list; renderPos(); }).catch(function(){}); // in the background
       sheetMode({ title:r.name, sub:'חויב '+money(r.totalAgorot)+(r.topUpAgorot ? ' · נטען '+money(r.topUpAgorot) : '')+' · '+r.desc,
         big:'יתרה '+money(r.balanceAgorot), cancel:'סגירה' });
       P.closeT = setTimeout(closeSheetPos, 5000);

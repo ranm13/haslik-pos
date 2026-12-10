@@ -4,14 +4,15 @@
  *   תגים   – tag → member (a member's newer tag replaces the older one)
  *   ארנק   – one row per top-up / charge; balance = sum of active rows; undo sets status בוטל
  * A top-up is also written to יומן מכירות as ticket type "טעינה ₪50", so the monthly report keeps billing it.
- * Every charge line also goes to a monthly analytics spreadsheet (קופה – yyyy-MM) in its own folder.
+ * Every charge line also goes to a monthly analytics spreadsheet (קופה – yyyy-MM) in its own folder. To keep the
+ * charge fast, that copy is made by the daily job (syncPosLog) from the item lines stored in the wallet row.
  */
 import type { PosChargeInput, PosChargeResult, PosItem, PosLookup, PosRecent, Role } from '../shared/api';
 import { toAgorot, toShekels } from '../shared/money';
 import { AppError } from '../core/errors';
 import { asText, cleanText, fromText } from '../core/text';
 import { minutesBetween, shiftDate } from '../core/time';
-import { checkWalletUndo, decideCharge, describeLines, parseCatalog, priceCart, TOPUP_AGOROT, TOPUP_TYPE, type PricedLine } from '../core/wallet';
+import { checkWalletUndo, decideCharge, describeLines, parseCatalog, priceCart, TOPUP_AGOROT, TOPUP_TYPE } from '../core/wallet';
 import { alreadyDone, audit, markDone } from './audit';
 import type { Ctx } from './auth';
 import { getProp, PUB_NAME, PROP, SHIFT_OFFSET_HOURS, setProps } from './config';
@@ -19,7 +20,7 @@ import { readExternalMembers } from './external';
 import { ensureFolder } from './jobs';
 import { TAG_RE } from './nfc';
 import { requireOpenPeriod } from './periods';
-import { dataRows, ensureSheet, findRow, sheet, ss, tailRows, withLock } from './sheets';
+import { addMissingHeaders, dataRows, ensureSheet, findRow, sheet, ss, tailRows, withLock } from './sheets';
 import { ACTIVE, S, SHEETS, VOIDED } from './schema';
 import { dayOf, fmt, keyOf, toDate } from './util';
 
@@ -31,9 +32,10 @@ const G = { ID: 0, KEY: 1, LAST: 2, FIRST: 3, STATUS: 4, LINKED: 5, BY: 6, REPLA
 const TAG_REPLACED = 'הוחלף';
 const TAG_UNLINKED = 'נותק';
 const WALLET_HEADERS = ['מזהה', 'מזהה פעולה', 'זמן', 'חודש', 'תאריך משמרת', 'מפתח חבר', 'שם', 'סוג', 'סכום',
-  'פירוט', 'מזהה תג', 'נרשם ע"י', 'סטטוס', 'בוטל בזמן', 'בוטל ע"י'];
+  'פירוט', 'מזהה תג', 'נרשם ע"י', 'סטטוס', 'בוטל בזמן', 'בוטל ע"י', 'שורות'];
 const W = { ID: 0, ACTION: 1, TS: 2, PERIOD: 3, SHIFT: 4, KEY: 5, NAME: 6, TYPE: 7, AMOUNT: 8, DESC: 9, TAG: 10,
-  BY: 11, STATUS: 12, VOID_AT: 13, VOID_BY: 14 } as const;
+  BY: 11, STATUS: 12, VOID_AT: 13, VOID_BY: 14, LINES: 15 } as const;
+const SYNCED_PROP = 'POSLOG_SYNCED_ROW'; // last wallet row copied to the monthly files
 const TOPUP = 'טעינה';
 const CHARGE = 'חיוב';
 const LOG_HEADERS = ['זמן', 'תאריך משמרת', 'מזהה פעולה', 'מפתח חבר', 'שם', 'קטגוריה', 'פריט', 'כמות', 'מחיר יחידה', 'סה"כ', 'סטטוס'];
@@ -70,7 +72,7 @@ const walletSheet = () => ss().getSheetByName(POS_SHEETS.WALLET) ||
 
 /** For setup(): creates the three sheets. */
 export function ensurePosSheets(): string[] {
-  productsSheet(); tagsSheet(); walletSheet();
+  productsSheet(); tagsSheet(); addMissingHeaders(walletSheet(), WALLET_HEADERS);
   return ['✔ קופה: מוצרים, תגים, ארנק'];
 }
 
@@ -171,8 +173,7 @@ export function charge(ctx: Ctx, p: PosChargeInput | undefined): PosChargeResult
   const cart = priceCart(p?.items, getCatalog());
   const actionId = ctx.clientTxId;
 
-  let logged: { lines: PricedLine[]; key: string; name: string; when: Date; shift: string; period: string } | null = null;
-  const result = withLock((): PosChargeResult => {
+  return withLock((): PosChargeResult => {
     const wallet = walletSheet();
     const tags = tagRows();
     const tag = tags.find(t => t.tagId === tagId && t.active);
@@ -210,23 +211,22 @@ export function charge(ctx: Ctx, p: PosChargeInput | undefined): PosChargeResult
     const topUpAgorot = d.topUps * TOPUP_AGOROT;
     const desc = describeLines(cart.lines);
     const base = (id: string) => [asText(id), asText(actionId), now, asText(period), asText(shift), asText(key), asText(name)];
+    const newRows: unknown[][] = [];
     if (d.topUps > 0) {
       sheet(SHEETS.SALES).appendRow([
         asText(actionId + '-T'), now, asText(period), asText(shift), asText(last), asText(first), asText(key), 'כן',
         asText(TOPUP_TYPE), d.topUps, toShekels(TOPUP_AGOROT), toShekels(topUpAgorot), asText('קופה'), asText(ctx.who), ACTIVE, '', '',
       ]);
-      wallet.appendRow([...base(actionId + '-T'), TOPUP, toShekels(topUpAgorot), asText(d.topUps + ' × ' + TOPUP_TYPE), asText(tagId), asText(ctx.who), ACTIVE, '', '']);
+      newRows.push([...base(actionId + '-T'), TOPUP, toShekels(topUpAgorot), asText(d.topUps + ' × ' + TOPUP_TYPE), asText(tagId), asText(ctx.who), ACTIVE, '', '', '']);
     }
-    wallet.appendRow([...base(actionId + '-C'), CHARGE, -toShekels(cart.totalAgorot), asText(desc), asText(tagId), asText(ctx.who), ACTIVE, '', '']);
+    const lines = cart.lines.map(l => ({ c: l.category, n: l.name, q: l.qty, p: l.priceAgorot }));
+    newRows.push([...base(actionId + '-C'), CHARGE, -toShekels(cart.totalAgorot), asText(desc), asText(tagId), asText(ctx.who), ACTIVE, '', '', asText(JSON.stringify(lines))]);
+    wallet.getRange(wallet.getLastRow() + 1, 1, newRows.length, WALLET_HEADERS.length).setValues(newRows); // one write for both rows
     markDone(actionId);
     audit('pos.charge', ctx, actionId, { key, tagId, newTag, totalAgorot: cart.totalAgorot, topUps: d.topUps });
-    logged = { lines: cart.lines, key, name, when: now, shift, period };
+    // the page refreshes "פעולות במשמרת" by itself after showing the result
     return { status: 'done', name, desc, totalAgorot: cart.totalAgorot, topUpAgorot, balanceAgorot: balance + topUpAgorot - cart.totalAgorot, recent: [] };
   });
-
-  if (logged) writeMonthLog(logged, actionId);
-  if (result.status === 'done') result.recent = getRecent(ctx.role);
-  return result;
 }
 
 export function undo(ctx: Ctx, actionIdRaw: unknown): PosRecent[] {
@@ -255,7 +255,7 @@ export function undo(ctx: Ctx, actionIdRaw: unknown): PosRecent[] {
     audit('pos.undo', ctx, ctx.clientTxId, { actionId });
     period = p;
   });
-  if (period) markMonthLogVoided(period, actionId);
+  if (period && Number(getProp(SYNCED_PROP) || 0) >= 2) markMonthLogVoided(period, actionId); // rows not copied yet get בוטל at sync
   return getRecent(ctx.role);
 }
 
@@ -308,16 +308,39 @@ function monthLog(period: string, create: boolean): GoogleAppsScript.Spreadsheet
   return sh;
 }
 
-/** Never fails the sale: the wallet is the source of truth; a missing log line is only an analytics gap. */
-function writeMonthLog(x: { lines: PricedLine[]; key: string; name: string; when: Date; shift: string; period: string }, actionId: string): void {
-  try {
-    const sh = monthLog(x.period, true)!;
-    const rows = x.lines.map(l => [x.when, asText(x.shift), asText(actionId), asText(x.key), asText(x.name), asText(l.category),
-      asText(l.name), l.qty, toShekels(l.priceAgorot), toShekels(l.totalAgorot), ACTIVE]);
-    sh.getRange(sh.getLastRow() + 1, 1, rows.length, LOG_HEADERS.length).setValues(rows);
-  } catch (e) {
-    console.error('POS month log failed for ' + actionId + ': ' + ((e as Error)?.stack || e));
+/**
+ * Daily job: copies charge rows added since the last run into the monthly files (one row per item line).
+ * The wallet is the source of truth; this is only the analytics copy, so a failure is logged and retried next day.
+ */
+export function syncPosLog(): string {
+  const w = ss().getSheetByName(POS_SHEETS.WALLET);
+  if (!w) return 'קופה: אין עדיין ארנק';
+  const last = w.getLastRow();
+  const from = Math.max(2, Number(getProp(SYNCED_PROP) || 0) + 1);
+  if (last < from) return 'קופה: אין שורות חדשות';
+  addMissingHeaders(w, WALLET_HEADERS);
+  const rows = w.getRange(from, 1, last - from + 1, WALLET_HEADERS.length).getValues();
+  const byPeriod = new Map<string, unknown[][]>();
+  for (const r of rows) {
+    if (fromText(r[W.TYPE]) !== CHARGE) continue;
+    let lines: { c: string; n: string; q: number; p: number }[] = [];
+    try { lines = JSON.parse(fromText(r[W.LINES]) || '[]'); } catch { lines = []; }
+    const period = keyOf(r[W.PERIOD]);
+    const status = isActive(r) ? ACTIVE : VOIDED;
+    const out = byPeriod.get(period) || [];
+    lines.forEach(l => out.push([toDate(r[W.TS]), asText(fromText(r[W.SHIFT])), asText(fromText(r[W.ACTION])), asText(fromText(r[W.KEY])),
+      asText(fromText(r[W.NAME])), asText(l.c), asText(l.n), l.q, toShekels(l.p), toShekels(l.p * l.q), status]));
+    byPeriod.set(period, out);
   }
+  let n = 0;
+  byPeriod.forEach((out, period) => {
+    if (!out.length) return;
+    const sh = monthLog(period, true)!;
+    sh.getRange(sh.getLastRow() + 1, 1, out.length, LOG_HEADERS.length).setValues(out);
+    n += out.length;
+  });
+  setProps({ [SYNCED_PROP]: String(last) });
+  return 'קופה: נוספו ' + n + ' שורות ליומן החודשי';
 }
 
 function markMonthLogVoided(period: string, actionId: string): void {

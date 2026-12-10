@@ -1,6 +1,7 @@
 /**
  * Setup, scheduled jobs and spreadsheet menu (port of legacy Setup.gs).
  */
+import { syncPosLog } from './pos';
 import { validatePinFormat, validatePinPair } from '../core/auth';
 import { fileIdFromUrl } from '../core/text';
 import { monthKey, nextPeriodKeyOnClose, shouldClose } from '../core/time';
@@ -138,6 +139,8 @@ export function ensureFolder(propKey: string, parent: GoogleAppsScript.Drive.Fol
 
 export function dailyJob(): void {
   const now = new Date();
+  try { console.log(syncPosLog()); } catch (e) { console.error('syncPosLog failed: ' + ((e as Error)?.stack || e)); } // before a month close
+
   const p = getOpenPeriod();
   if (!p) {
     withLock(() => { if (!getOpenPeriod()) appendOpenPeriod(monthKey(fmt, now), now); });

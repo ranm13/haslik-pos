@@ -28,11 +28,11 @@ tag ──► phone: nfc/index.html (GitHub Pages, Web NFC) – writes haslik:<u
 | 4 | "בדיקת יתרה" + tag | Name and balance |
 | 5 | "ביטול" on the last action in "פעולות במשמרת" | Balance restored. The top-up row in `יומן מכירות` is marked בוטל |
 | 6 | A tag of someone removed from the members list | Can buy within the balance, no top-up offered |
-| 7 | Look in Drive, folder "… – יומן מכירות קופה" | File `קופה – yyyy-MM` with one row per item line |
+| 7 | The next morning (after the 08:00 job), look in Drive, folder "… – יומן מכירות קופה" | File `קופה – yyyy-MM` with one row per item line |
 | 8 | "ניהול תגים" + a linked tag → pick another member | The tag now belongs to them. The balance stays with the first member. If the new owner had a tag, it stops working |
 | 9 | "ניהול תגים" + a tag → "ניתוק התג" (tap twice) | The tag stops working. The next charge with it asks for a name |
 
 ## Limits
-- The tablet sees a scan about 1–3 seconds after the tap, because it polls.
+- The tablet waits for a scan in one long server call that returns about ¼ s after the phone's report reaches the bridge.
 - The tag holds only a random ID that anyone can copy. A real wallet needs locked or signed tags (stage 8).
 - The phone page works only while it is open with the screen on. It keeps the screen awake itself.

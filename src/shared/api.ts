@@ -162,6 +162,7 @@ export interface ActionMap {
   'inventory.setAmount': { payload: { itemId: string; amount: number }; result: InventoryResult };
   'inventory.delete': { payload: { itemId: string }; result: InventoryResult };
   'nfc.poll': { payload: { after: number }; result: NfcPoll };
+  'nfc.wait': { payload: { after: number }; result: NfcPoll }; // waits up to 20 s for a new scan
   'pos.charge': { payload: PosChargeInput; result: PosChargeResult };
   'pos.undo': { payload: { actionId: string }; result: PosRecent[] };
   'pos.lookup': { payload: { tagId: string }; result: PosLookup };

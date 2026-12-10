@@ -68,13 +68,8 @@ function scan_(req) {
   var tagId = String(req.tagId || '').toLowerCase();
   if (!TAG_RE.test(tagId)) throw new Error('מזהה תג לא תקין');
   var serial = String(req.serial || '').replace(/[^0-9a-fA-F:]/g, '').slice(0, 40);
-  var lock = LockService.getScriptLock();
-  lock.waitLock(20000);
-  try {
-    SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SCANS).appendRow([new Date(), "'" + tagId, "'" + serial, 'נקלט', '']);
-  } finally {
-    lock.releaseLock();
-  }
+  // appendRow is atomic, and one phone sends one scan at a time – no lock needed (saves a few hundred ms)
+  SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SCANS).appendRow([new Date(), "'" + tagId, "'" + serial, 'נקלט', '']);
   return { ok: true };
 }
 
