@@ -294,6 +294,6 @@ Read docs/ROADMAP.md, CLAUDE.md, docs/PARITY.md and docs/DATA_MODEL.md. We are i
 | 4 | Product catalog | ⬜ | |
 | 5 | Wallet and POS | ⬜ | |
 | 6 | NFC | 🟡 | Test works 2026-12-09 (D31): phone reads/writes tags, tablet links them – `nfc/README.md` |
-| 6N | NFC cashier | 🟡 | Planned and started 2026-12-09 (D32) |
+| 6N | NFC cashier | 🟡 | Built 2026-12-09 (D32); all 9 checks in `nfc/README.md` passed on `/dev` 2026-12-10. Next: deploy a new version to `/exec` |
 | 7 | Full stock management | 🟡 | Simple inventory done 2026-11-25 (D29): manual amounts, decreases feed חוסרים. Not yet: link to POS sales, receiving goods, stock count |
 | 8 | Hardening | ⬜ | |
