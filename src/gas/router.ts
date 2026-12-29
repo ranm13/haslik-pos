@@ -27,7 +27,7 @@ const handlers: Handlers = {
       members: opts && opts.withMembers === false ? undefined : membersForClient(false),
       shift: getShiftState(ctx.role),
       todos: getTodos(),
-      inventory: getInventory(),
+      inventory: ctx.role === 'admin' ? getInventory() : [],
       ...initExtras(ctx),
     };
     if (ctx.role === 'admin') {

@@ -192,4 +192,7 @@ export interface SyncApplyInput {
 /** Actions that require the admin role (admin PIN or the owner's Google account). */
 export const ADMIN_ACTIONS: readonly ActionName[] = [
   'expense.list', 'expense.create', 'expense.update', 'expense.void', 'report.refresh',
+  // staff (bar PIN) see only selling and the shopping list (D33)
+  'inventory.list', 'inventory.create', 'inventory.setAmount', 'inventory.delete',
+  'nfc.poll', 'nfc.wait', 'pos.charge', 'pos.undo', 'pos.lookup', 'pos.recent', 'pos.catalog', 'pos.assignTag', 'pos.unlinkTag',
 ];

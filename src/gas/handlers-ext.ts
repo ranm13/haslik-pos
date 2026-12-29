@@ -19,6 +19,6 @@ export const extraHandlers: Handlers = {
 
 /** The POS tab (D32) appears once NFC is configured. */
 export function initExtras(ctx: Ctx): Partial<InitData> {
-  if (!nfcEnabled()) return {};
+  if (!nfcEnabled() || ctx.role !== 'admin') return {}; // cashier is manager-only (D33)
   return { nfc: true, pos: { catalog: getCatalog(), recent: getRecent(ctx.role) } };
 }

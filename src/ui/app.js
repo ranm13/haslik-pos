@@ -79,6 +79,7 @@
     $('pubName').textContent = d.pubName;
     $('periodTitle').textContent = d.period.title;
     $('tabExp').classList.toggle('hidden', !isAdmin);
+    $('tabInv').classList.toggle('hidden', !isAdmin);
     var sh = d.shift && d.shift.date === shiftDay() ? d.shift : { date: shiftDay(), cards: 0, amountAgorot: 0, recent: [] };
     renderShift(sh);
     if (!S.editing){ S.todos = d.todos || []; renderTodos(); }
@@ -88,7 +89,8 @@
     if ($('q').value) renderResults();
     $('tabPos').classList.toggle('hidden', !d.pos);
     if (d.pos){ P.catalog = d.pos.catalog || []; P.recent = d.pos.recent || []; renderPos(); }
-    if (first) setTab(d.pos ? 'pos' : 'sell');
+    var tabOk = S.tab && !$({ pos:'tabPos',inv:'tabInv',exp:'tabExp' }[S.tab] || 'tabs').classList.contains('hidden');
+    if (first || !tabOk) setTab(d.pos ? 'pos' : 'sell');
   }
 
   var loadTimer = null;
